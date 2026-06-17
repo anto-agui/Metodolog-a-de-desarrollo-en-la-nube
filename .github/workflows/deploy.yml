@@ -1,68 +1,33 @@
-name: CI/CD - Deploy a AWS App Runner
+name: Deploy to AWS App Runner
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
-
-env:
-  AWS_REGION: us-east-1
-  ECR_REPOSITORY: cloud-health-api
-  APP_RUNNER_SERVICE: cloud-health-api-service
+    branches: [ "main" ]
 
 jobs:
-  build-and-deploy:
-    name: Build, Push & Deploy
+  deploy:
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
 
     steps:
-      # 1. Checkout del código fuente
-      - name: Checkout código
-        uses: actions/checkout@v4
+    - name: Checkout código
+      uses: actions/checkout@v4
 
-      # 2. Configurar credenciales AWS vía OIDC (sin access keys hardcodeadas)
-      - name: Configurar AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+    - name: Configurar AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: us-east-1
 
-      # 3. Login a Amazon ECR
-      - name: Login a ECR
-        id: ecr-login
-        uses: aws-actions/amazon-ecr-login@v2
+    - name: Login a ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v2
 
-      # 4. Build y push de la imagen Docker
-      - name: Build y Push a ECR
-        id: build
-        env:
-          ECR_URI: ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}
-          IMAGE_TAG: ${{ github.sha }}
-        run: |
-          docker build -t ${{ env.ECR_URI }}:${{ env.IMAGE_TAG }} .
-          docker tag ${{ env.ECR_URI }}:${{ env.IMAGE_TAG }} ${{ env.ECR_URI }}:latest
-          docker push ${{ env.ECR_URI }}:${{ env.IMAGE_TAG }}
-          docker push ${{ env.ECR_URI }}:latest
-          echo "image_uri=${{ env.ECR_URI }}:latest" >> $GITHUB_OUTPUT
-
-      # 5. Desplegar en App Runner (actualiza el servicio existente)
-      - name: Desplegar en App Runner
-        run: |
-          SERVICE_ARN=$(aws apprunner list-services \
-            --region ${{ env.AWS_REGION }} \
-            --query "ServiceSummaryList[?ServiceName=='${{ env.APP_RUNNER_SERVICE }}'].ServiceArn" \
-            --output text)
-
-          if [ -z "$SERVICE_ARN" ] || [ "$SERVICE_ARN" = "None" ]; then
-            echo "ERROR: El servicio App Runner '${{ env.APP_RUNNER_SERVICE }}' no existe."
-            echo "Críalo manualmente una sola vez con:"
-            echo "aws apprunner create-service --service-name ${{ env.APP_RUNNER_SERVICE }} --source-configuration ..."
-            exit 1
-          fi
-
-          aws apprunner start-deployment \
-            --region ${{ env.AWS_REGION }} \
-            --service-arn "$SERVICE_ARN"
+    - name: Build y Push a ECR
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        ECR_REPOSITORY: cloud-health-api
+        IMAGE_TAG: latest
+      run: |
+        docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
